@@ -27,7 +27,7 @@ public class Customer {
     private String email;
     @Column(nullable = false)
     private boolean administrator = false;
-    @ColumnDefault("CURRENT_TIMESTAMP")
+    @ColumnDefault("CURRENT_TIMESTAMP(6)")
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
