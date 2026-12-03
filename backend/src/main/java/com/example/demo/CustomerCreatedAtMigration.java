@@ -30,7 +30,7 @@ public class CustomerCreatedAtMigration implements CommandLineRunner {
     private void enforceNotNullConstraint(Connection connection) throws SQLException {
         String databaseName = connection.getMetaData().getDatabaseProductName();
         String sql = databaseName.equalsIgnoreCase("MySQL")
-                ? "ALTER TABLE customers MODIFY COLUMN created_at DATETIME(6) NOT NULL"
+                ? "ALTER TABLE customers MODIFY COLUMN created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)"
                 : "ALTER TABLE customers ALTER COLUMN created_at SET NOT NULL";
         try (var statement = connection.createStatement()) {
             statement.execute(sql);
