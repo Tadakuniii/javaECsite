@@ -15,18 +15,27 @@ const rating = ref(5)
 const comment = ref('')
 const loading = ref(true)
 const loaded = ref(false)
+const alreadyPosted = ref(false)
+const nextBeforeId = ref<number | null>(null)
 const saving = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
 const endpoint = `/api/products/${props.productId}/reviews`
 
-async function loadReviews() {
+async function loadReviews(beforeId?: number) {
   loading.value = true
   errorMessage.value = ''
   try {
-    const response = await fetch(endpoint)
+    const response = await fetch(beforeId === undefined ? endpoint : `${endpoint}?beforeId=${beforeId}`)
     if (!response.ok) throw new Error()
-    reviews.value = await response.json() as Review[]
+    const page = await response.json() as {
+      reviews: Review[]
+      nextBeforeId: number | null
+      alreadyPosted: boolean
+    }
+    reviews.value = beforeId === undefined ? page.reviews : [...reviews.value, ...page.reviews]
+    nextBeforeId.value = page.nextBeforeId
+    alreadyPosted.value = page.alreadyPosted
     loaded.value = true
   } catch {
     errorMessage.value = 'レビューを取得できませんでした'
@@ -55,6 +64,7 @@ async function submitReview() {
     }
     if (!response.ok) throw new Error('レビューを投稿できませんでした')
     reviews.value.unshift(await response.json() as Review)
+    alreadyPosted.value = true
     comment.value = ''
     successMessage.value = 'レビューを投稿しました'
   } catch (error: unknown) {
@@ -73,8 +83,20 @@ onMounted(loadReviews)
     <p v-if="errorMessage" role="alert">{{ errorMessage }}</p>
     <p v-if="successMessage" role="status">{{ successMessage }}</p>
     <p v-if="loading" role="status">レビューを読み込み中…</p>
-    <button v-else-if="!loaded" type="button" @click="loadReviews">再読み込み</button>
-    <template v-else>
+    <button v-if="!loaded && !loading" type="button" @click="loadReviews()">再読み込み</button>
+    <template v-if="loaded">
+      <form v-if="!alreadyPosted" class="review-form" @submit.prevent="submitReview">
+        <label for="review-rating">評価</label>
+        <select id="review-rating" v-model.number="rating" :disabled="saving">
+          <option v-for="value in [5, 4, 3, 2, 1]" :key="value" :value="value">★ {{ value }} / 5</option>
+        </select>
+        <label for="review-comment">コメント</label>
+        <textarea id="review-comment" v-model="comment" rows="3" maxlength="1000" required :disabled="saving" />
+        <button type="submit" class="btn" :disabled="loading || saving || !comment.trim()">
+          {{ saving ? '投稿中…' : 'レビューを投稿' }}
+        </button>
+      </form>
+      <p v-else-if="!successMessage">この商品には投稿済みです。</p>
       <p v-if="!reviews.length">まだレビューはありません。</p>
       <ul v-else class="review-list">
         <li v-for="review in reviews" :key="review.id">
@@ -85,17 +107,8 @@ onMounted(loadReviews)
           <p>{{ review.comment }}</p>
         </li>
       </ul>
-      <form v-if="!reviews.some(review => review.ownReview)" class="review-form" @submit.prevent="submitReview">
-        <label for="review-rating">評価</label>
-        <select id="review-rating" v-model.number="rating" :disabled="saving">
-          <option v-for="value in [5, 4, 3, 2, 1]" :key="value" :value="value">★ {{ value }} / 5</option>
-        </select>
-        <label for="review-comment">コメント</label>
-        <textarea id="review-comment" v-model="comment" rows="3" maxlength="1000" required :disabled="saving" />
-        <button type="submit" class="btn" :disabled="saving || !comment.trim()">
-          {{ saving ? '投稿中…' : 'レビューを投稿' }}
-        </button>
-      </form>
+      <button v-if="nextBeforeId !== null" type="button" :disabled="loading || saving"
+        @click="loadReviews(nextBeforeId)">もっと見る</button>
     </template>
   </section>
 </template>

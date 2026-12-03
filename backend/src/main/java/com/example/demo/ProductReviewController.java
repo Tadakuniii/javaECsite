@@ -9,6 +9,7 @@ import java.security.Principal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -17,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/products/{productId}/reviews")
 public class ProductReviewController {
+    private static final int PAGE_SIZE = 10;
     private final ProductReviewRepository reviews;
     private final ProductRepository products;
     private final CustomerRepository customers;
@@ -32,11 +34,18 @@ public class ProductReviewController {
 
     @GetMapping
     @Transactional(readOnly = true)
-    public List<ReviewResponse> list(@PathVariable long productId, Principal principal) {
+    public ReviewPage list(@PathVariable long productId,
+                           @RequestParam(required = false) Long beforeId, Principal principal) {
         findAvailableProduct(productId);
-        return reviews.findByProductIdOrderByIdDesc(productId).stream()
+        List<ReviewResponse> page = reviews.findByProductIdAndIdLessThanOrderByIdDesc(
+                        productId, beforeId == null ? Long.MAX_VALUE : beforeId, PageRequest.of(0, PAGE_SIZE + 1))
+                .stream()
                 .map(review -> ReviewResponse.from(review, principal.getName()))
                 .toList();
+        boolean hasMore = page.size() > PAGE_SIZE;
+        return new ReviewPage(hasMore ? page.subList(0, PAGE_SIZE) : page,
+                hasMore ? page.get(PAGE_SIZE - 1).id() : null,
+                reviews.existsByProductIdAndCustomerCustomerId(productId, principal.getName()));
     }
 
     @PostMapping
@@ -62,6 +71,8 @@ public class ProductReviewController {
     }
 
     public record ReviewInput(@Min(1) @Max(5) int rating, @NotBlank @Size(max = 1000) String comment) {}
+
+    public record ReviewPage(List<ReviewResponse> reviews, Long nextBeforeId, boolean alreadyPosted) {}
 
     public record ReviewResponse(long id, String authorName, int rating, String comment,
                                  LocalDateTime createdAt, boolean ownReview) {
