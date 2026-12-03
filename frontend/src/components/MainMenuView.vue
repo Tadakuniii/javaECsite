@@ -4,6 +4,7 @@ import { submitAuthenticationForm } from '../services/authenticationApi'
 import { getAvailableProducts, type HealthProduct, type ProductCategory } from '../services/productApi'
 import { addProductToCart, checkoutShoppingCart, emptyShoppingCart, getShoppingCart } from '../services/shoppingCartApi'
 import ProductIllustration from './ProductIllustration.vue'
+import ProductReviews from './ProductReviews.vue'
 import ShoppingCartDrawer from './ShoppingCartDrawer.vue'
 
 defineProps<{ username: string; administrator: boolean }>()
@@ -280,6 +281,7 @@ const handleLogout = async () => {
         <button type="button" class="btn" :disabled="addingProductId === selectedProduct.id || selectedProduct.stockQuantity === 0" @click="addToCart(selectedProduct)">
           {{ selectedProduct.stockQuantity === 0 ? '在庫切れ' : addingProductId === selectedProduct.id ? '追加中…' : '買い物カゴに追加' }}
         </button>
+        <ProductReviews :key="selectedProduct.id" :product-id="selectedProduct.id" />
         <button type="button" class="detail-back-button" @click="closeProductDetails">商品一覧に戻る</button>
       </div>
     </dialog>
