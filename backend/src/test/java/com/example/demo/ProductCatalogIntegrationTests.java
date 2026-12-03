@@ -51,6 +51,56 @@ class ProductCatalogIntegrationTests {
     @Autowired JdbcTemplate database;
     @PersistenceContext EntityManager entityManager;
 
+    @Test
+    @Transactional
+    void signedInCustomerCanPostOneReviewPerProduct() throws Exception {
+        String customerId = "review-author";
+        customers.saveAndFlush(new Customer(customerId, "unused", "レビュー投稿者"));
+        List<Product> catalog = products.findAllByActiveTrueOrderById();
+        String endpoint = "/api/products/" + catalog.getFirst().getId() + "/reviews";
+        String reviewJson = """
+                {"rating":4,"comment":"使いやすかったです"}
+                """;
+        api.perform(get(endpoint)).andExpect(status().isUnauthorized());
+        api.perform(post(endpoint).with(user(customerId)).with(csrf())
+                        .contentType("application/json").content("{\"rating\":6,\"comment\":\"無効\"}"))
+                .andExpect(status().isBadRequest());
+        api.perform(post(endpoint).with(user(customerId)).with(csrf())
+                        .contentType("application/json").content(reviewJson))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.ownReview").value(true));
+        api.perform(get(endpoint).with(user("review-reader")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviews[0].authorName").value("レビュー投稿者"))
+                .andExpect(jsonPath("$.reviews[0].rating").value(4))
+                .andExpect(jsonPath("$.reviews[0].comment").value("使いやすかったです"))
+                .andExpect(jsonPath("$.reviews[0].ownReview").value(false));
+        api.perform(post(endpoint).with(user(customerId)).with(csrf())
+                        .contentType("application/json").content(reviewJson))
+                .andExpect(status().isConflict());
+        api.perform(get("/api/products/{id}/reviews", catalog.get(1).getId()).with(user(customerId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reviews.length()").value(0));
+
+        for (int index = 0; index < 10; index++) {
+            String otherCustomer = "review-page-" + index;
+            customers.saveAndFlush(new Customer(otherCustomer, "unused", otherCustomer));
+            api.perform(post(endpoint).with(user(otherCustomer)).with(csrf())
+                            .contentType("application/json").content(reviewJson))
+                    .andExpect(status().isCreated());
+        }
+        String firstPage = api.perform(get(endpoint).with(user(customerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviews.length()").value(10))
+                .andExpect(jsonPath("$.alreadyPosted").value(true))
+                .andReturn().getResponse().getContentAsString();
+        Number cursor = com.jayway.jsonpath.JsonPath.read(firstPage, "$.nextBeforeId");
+        api.perform(get(endpoint).param("beforeId", cursor.toString()).with(user(customerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviews.length()").value(1))
+                .andExpect(jsonPath("$.reviews[0].ownReview").value(true))
+                .andExpect(jsonPath("$.nextBeforeId").doesNotExist());
+    }
+
     /** 初期カテゴリーと商品が一度だけ登録されることを検証する。 */
     @Test
     @Transactional
