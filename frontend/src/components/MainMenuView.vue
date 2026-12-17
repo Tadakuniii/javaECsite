@@ -4,6 +4,7 @@ import { submitAuthenticationForm } from '../services/authenticationApi'
 import { getAvailableProducts, type HealthProduct, type ProductCategory } from '../services/productApi'
 import { addProductToCart, checkoutShoppingCart, emptyShoppingCart, getShoppingCart } from '../services/shoppingCartApi'
 import ProductIllustration from './ProductIllustration.vue'
+import ProductReviews from './ProductReviews.vue'
 import ShoppingCartDrawer from './ShoppingCartDrawer.vue'
 
 defineProps<{ username: string; administrator: boolean }>()
@@ -16,6 +17,11 @@ const emit = defineEmits<{
 const categories: ('すべて' | ProductCategory)[] = ['すべて', 'サプリメント', '食品・飲料', '健康グッズ']
 const selectedCategory = ref<(typeof categories)[number]>('すべて')
 const products = ref<HealthProduct[]>([])
+const favoriteIds = ref(new Set<number>())
+const favoriteUpdates = ref(new Set<number>())
+const favoritesOnly = ref(false)
+const favoritesReady = ref(false)
+const favoriteError = ref('')
 const productLoadingError = ref('')
 const isLoadingProducts = ref(true)
 const searchQuery = ref('')
@@ -48,6 +54,7 @@ const visibleProducts = computed(() => {
   const query = searchQuery.value.trim().toLocaleLowerCase('ja-JP')
   return products.value.filter(product =>
     (selectedCategory.value === 'すべて' || product.category === selectedCategory.value)
+    && (!favoritesOnly.value || favoriteIds.value.has(product.id))
     && (!query || `${product.name} ${product.category} ${product.description}`.toLocaleLowerCase('ja-JP').includes(query)),
   )
 })
@@ -70,8 +77,37 @@ onMounted(async () => {
       cartError.value = error instanceof Error ? error.message : '買い物カゴを取得できませんでした'
     }
   }
-  await Promise.allSettled([loadProducts(), loadCart()])
+  await Promise.allSettled([loadProducts(), loadCart(), loadFavorites()])
 })
+
+async function loadFavorites() {
+  favoriteError.value = ''
+  try {
+    const response = await fetch('/api/favorites', { credentials: 'same-origin' })
+    if (!response.ok) throw new Error()
+    favoriteIds.value = new Set(await response.json() as number[])
+    favoritesReady.value = true
+  } catch {
+    favoriteError.value = 'お気に入りを読み込めませんでした'
+  }
+}
+
+async function toggleFavorite(productId: number) {
+  if (!favoritesReady.value || favoriteUpdates.value.has(productId)) return
+  const favorite = !favoriteIds.value.has(productId)
+  favoriteUpdates.value.add(productId)
+  favoriteError.value = ''
+  try {
+    const result = await submitAuthenticationForm(`/api/favorites/${productId}`, { favorite: String(favorite) })
+    if (result.status !== 'SUCCESS') throw new Error()
+    if (favorite) favoriteIds.value.add(productId)
+    else favoriteIds.value.delete(productId)
+  } catch {
+    favoriteError.value = 'お気に入りを更新できませんでした。もう一度お試しください。'
+  } finally {
+    favoriteUpdates.value.delete(productId)
+  }
+}
 
 const openCart = (event: Event) => {
   cartOpenButton.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
@@ -134,6 +170,12 @@ const openProductDetails = async (product: HealthProduct) => {
 /** 商品情報を閉じ、元の商品ボタンへフォーカスを戻す。 */
 const closeProductDetails = () => { productDialog.value?.close() }
 
+const updateProductRating = (product: HealthProduct, rating: number) => {
+  const previousTotal = (product.averageRating ?? 0) * product.reviewCount
+  product.reviewCount += 1
+  product.averageRating = (previousTotal + rating) / product.reviewCount
+}
+
 /** 読み込めない商品画像を記録し、代替イラストへ切り替える。 */
 const handleProductImageError = (productId: number) => {
   failedProductImageIds.value = new Set([...failedProductImageIds.value, productId])
@@ -143,6 +185,7 @@ const handleProductImageError = (productId: number) => {
 const resetProductFilters = () => {
   searchQuery.value = ''
   selectedCategory.value = 'すべて'
+  favoritesOnly.value = false
 }
 
 /** サーバーのログイン状態を破棄してログイン画面へ戻る。 */
@@ -217,15 +260,22 @@ const handleLogout = async () => {
         <span class="sample-label">サンプル商品</span>
       </div>
       <div class="product-toolbar">
-        <div class="category-filters" role="group" aria-label="商品カテゴリ">
+        <div class="category-filters" role="group" aria-label="商品の絞り込み">
           <button v-for="category in categories" :key="category" type="button"
             :class="['category-button', { selected: selectedCategory === category }]"
             :aria-pressed="selectedCategory === category" @click="selectedCategory = category">{{ category }}</button>
+          <button type="button" :class="['category-button', { selected: favoritesOnly }]"
+            :aria-pressed="favoritesOnly" :disabled="!favoritesReady"
+            @click="favoritesOnly = !favoritesOnly">お気に入りのみ</button>
         </div>
         <div class="search-field">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
           <input v-model="searchQuery" type="search" aria-label="商品を検索" placeholder="商品を検索" />
         </div>
+      </div>
+      <div v-if="favoriteError" class="alert alert-danger" role="alert">
+        {{ favoriteError }}
+        <button v-if="!favoritesReady" type="button" @click="loadFavorites">再読み込み</button>
       </div>
       <p v-if="isLoadingProducts" class="product-count" role="status">商品を読み込んでいます…</p>
       <div v-else-if="productLoadingError" class="alert alert-danger" role="alert">{{ productLoadingError }}</div>
@@ -234,6 +284,11 @@ const handleLogout = async () => {
       <div v-if="visibleProducts.length" class="product-grid">
         <article v-for="product in visibleProducts" :key="product.productCode" class="product-card card">
           <div class="product-art" :style="{ '--product-accent': product.accentColor }">
+            <button type="button" class="favorite-button" :aria-label="`${product.name}をお気に入りに登録`"
+              :aria-pressed="favoriteIds.has(product.id)" :disabled="!favoritesReady || favoriteUpdates.has(product.id)"
+              @click="toggleFavorite(product.id)">
+              <span aria-hidden="true">{{ favoriteIds.has(product.id) ? '♥' : '♡' }}</span>
+            </button>
             <img v-if="product.imageUrl && !failedProductImageIds.has(product.id)"
               :src="product.imageUrl" :alt="product.name" class="product-image"
               @error="handleProductImageError(product.id)" />
@@ -242,6 +297,12 @@ const handleLogout = async () => {
           <div class="product-content">
             <span class="product-category">{{ product.category }}</span>
             <h3>{{ product.name }}</h3>
+            <p v-if="product.averageRating !== null && product.reviewCount > 0" class="product-rating">
+              <span class="rating-stars" aria-hidden="true">★★★★★<span
+                :style="{ width: `${product.averageRating * 20}%` }">★★★★★</span></span>
+              <span>{{ product.averageRating.toFixed(1) }} / 5（{{ product.reviewCount }}件）</span>
+            </p>
+            <p v-else class="product-rating">レビューなし</p>
             <p class="product-size">{{ product.size }}</p>
             <div class="product-bottom"><p class="product-price">{{ priceFormatter.format(product.price) }}<span>（税込）</span></p></div>
             <div class="product-actions">
@@ -254,8 +315,7 @@ const handleLogout = async () => {
         </article>
       </div>
       <div v-else class="empty-products card">
-        <h3>条件に合う商品が見つかりませんでした</h3>
-        <p>別のキーワードやカテゴリでお試しください。</p>
+        <h3>{{ favoritesOnly && !favoriteIds.size ? 'お気に入りの商品はまだありません' : '条件に合う商品が見つかりませんでした' }}</h3>
         <button type="button" class="btn btn-secondary" @click="resetProductFilters">絞り込みを解除</button>
       </div>
       </template>
@@ -280,6 +340,8 @@ const handleLogout = async () => {
         <button type="button" class="btn" :disabled="addingProductId === selectedProduct.id || selectedProduct.stockQuantity === 0" @click="addToCart(selectedProduct)">
           {{ selectedProduct.stockQuantity === 0 ? '在庫切れ' : addingProductId === selectedProduct.id ? '追加中…' : '買い物カゴに追加' }}
         </button>
+        <ProductReviews :key="selectedProduct.id" :product-id="selectedProduct.id"
+          @posted="updateProductRating(selectedProduct, $event)" />
         <button type="button" class="detail-back-button" @click="closeProductDetails">商品一覧に戻る</button>
       </div>
     </dialog>
@@ -324,6 +386,24 @@ const handleLogout = async () => {
 .sample-label { background: var(--card-bg); border: 1px solid var(--card-border); padding: 5px 10px; border-radius: 20px; font-size: 11px; color: var(--text-secondary); white-space: nowrap; }
 .product-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }
 .category-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.product-art { position: relative; }
+.favorite-button {
+  position: absolute;
+  z-index: 1;
+  top: 12px;
+  right: 12px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--input-border);
+  border-radius: 50%;
+  background: var(--card-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 24px;
+  cursor: pointer;
+}
+.favorite-button[aria-pressed="true"] { color: #ad294e; }
+.favorite-button:disabled { opacity: .6; cursor: default; }
 .category-button { padding: 10px 16px; border: 1px solid var(--input-border); background: var(--card-bg); color: var(--text-secondary); border-radius: 24px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
 .category-button.selected { color: white; background: var(--primary); border-color: var(--primary); }
 .category-button:hover:not(.selected) { color: var(--primary); border-color: var(--primary); }
@@ -343,6 +423,9 @@ const handleLogout = async () => {
 .product-size { font-size: 12px; margin-top: 6px; }
 .product-price { font-size: 22px; color: var(--text-primary); font-weight: 600; margin-top: 18px; }
 .product-price span { font-size: 10px; color: var(--text-secondary); font-weight: 400; margin-left: 6px; }
+.product-rating { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 12px; }
+.rating-stars { position: relative; display: inline-block; color: var(--text-secondary); font-size: 15px; }
+.rating-stars > span { position: absolute; inset: 0 auto 0 0; overflow: hidden; white-space: nowrap; color: #8a5000; }
 .product-actions { display: grid; grid-template-columns: .8fr 1.2fr; gap: 8px; margin-top: 16px; }.product-details-button, .add-cart-button { width: 100%; padding: 11px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-md); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }.product-details-button { color: var(--primary); background: transparent; }.add-cart-button { color: white; background: var(--primary); border-color: var(--primary); }.add-cart-button:hover { background: var(--primary-hover); }.add-cart-button:disabled { cursor: wait; opacity: .55; }
 .product-details-button:hover { background: var(--primary-glow); border-color: var(--primary); }
 .empty-products { text-align: center; padding: 40px 20px; }

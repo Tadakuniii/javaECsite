@@ -14,6 +14,8 @@ export interface HealthProduct {
   label: string
   accentColor: string
   illustration: ProductIllustrationKind
+  averageRating: number | null
+  reviewCount: number
 }
 
 /** 認証済みユーザー向けの商品一覧をDBから取得する。 */

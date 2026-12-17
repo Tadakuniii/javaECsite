@@ -12,12 +12,15 @@ public record ProductResponse(
         String imageUrl,
         String label,
         String accentColor,
-        String illustration) {
+        String illustration,
+        Double averageRating,
+        long reviewCount) {
 
-    public static ProductResponse from(Product product) {
+    public static ProductResponse from(Product product, ProductReviewRepository.RatingSummary rating) {
         return new ProductResponse(product.getId(), product.getProductCode(), product.getName(),
                 product.getCategory().getName(), product.getDescription(), product.getSizeDescription(),
                 product.getPrice(), product.getStockQuantity(), product.getImageUrl(),
-                product.getDisplayLabel(), product.getAccentColor(), product.getIllustrationType());
+                product.getDisplayLabel(), product.getAccentColor(), product.getIllustrationType(),
+                rating == null ? null : rating.getAverageRating(), rating == null ? 0 : rating.getReviewCount());
     }
 }
