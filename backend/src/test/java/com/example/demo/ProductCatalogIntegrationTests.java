@@ -53,6 +53,29 @@ class ProductCatalogIntegrationTests {
 
     @Test
     @Transactional
+    void favoritesArePrivateAndCanBeRemoved() throws Exception {
+        String customerId = "favorite-owner";
+        customers.saveAndFlush(new Customer(customerId, "unused", "お気に入り利用者"));
+        long productId = products.findAllByActiveTrueOrderById().getFirst().getId();
+        api.perform(get("/api/favorites")).andExpect(status().isUnauthorized());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            api.perform(post("/api/favorites/{id}", productId).with(user(customerId)).with(csrf())
+                            .param("favorite", "true"))
+                    .andExpect(status().isOk());
+        }
+        api.perform(get("/api/favorites").with(user(customerId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        api.perform(get("/api/favorites").with(user("other-customer")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        api.perform(post("/api/favorites/{id}", productId).with(user(customerId)).with(csrf())
+                        .param("favorite", "false"))
+                .andExpect(status().isOk());
+        api.perform(get("/api/favorites").with(user(customerId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    @Transactional
     void signedInCustomerCanPostOneReviewPerProduct() throws Exception {
         String customerId = "review-author";
         customers.saveAndFlush(new Customer(customerId, "unused", "レビュー投稿者"));
@@ -85,7 +108,7 @@ class ProductCatalogIntegrationTests {
             String otherCustomer = "review-page-" + index;
             customers.saveAndFlush(new Customer(otherCustomer, "unused", otherCustomer));
             api.perform(post(endpoint).with(user(otherCustomer)).with(csrf())
-                            .contentType("application/json").content(reviewJson))
+                            .contentType("application/json").content(reviewJson.replace("\"rating\":4", "\"rating\":5")))
                     .andExpect(status().isCreated());
         }
         String firstPage = api.perform(get(endpoint).with(user(customerId)))
@@ -99,6 +122,12 @@ class ProductCatalogIntegrationTests {
                 .andExpect(jsonPath("$.reviews.length()").value(1))
                 .andExpect(jsonPath("$.reviews[0].ownReview").value(true))
                 .andExpect(jsonPath("$.nextBeforeId").doesNotExist());
+        api.perform(get("/api/products").with(user(customerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.products[0].reviewCount").value(11))
+                .andExpect(jsonPath("$.products[0].averageRating").value(54.0 / 11))
+                .andExpect(jsonPath("$.products[1].reviewCount").value(0))
+                .andExpect(jsonPath("$.products[1].averageRating").doesNotExist());
     }
 
     /** 初期カテゴリーと商品が一度だけ登録されることを検証する。 */

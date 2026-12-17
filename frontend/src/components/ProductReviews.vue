@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 
 const props = defineProps<{ productId: number }>()
+const emit = defineEmits<{ posted: [rating: number] }>()
 interface Review {
   id: number
   authorName: string
@@ -63,7 +64,9 @@ async function submitReview() {
       return
     }
     if (!response.ok) throw new Error('レビューを投稿できませんでした')
-    reviews.value.unshift(await response.json() as Review)
+    const posted = await response.json() as Review
+    reviews.value.unshift(posted)
+    emit('posted', posted.rating)
     alreadyPosted.value = true
     comment.value = ''
     successMessage.value = 'レビューを投稿しました'
